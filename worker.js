@@ -189,7 +189,6 @@ async function runCrawlBatch(env) {
   }
 
   const crawlStartedAt = state.crawl_started_at || new Date().toISOString();
-  const originalFetch = globalThis.fetch;
   // Store each result page with its actual page number.
   const firstPageNumber = startPage === 1 ? 1 : batchStart;
   await saveCatalogBatch(env, results, firstPageNumber, crawlStartedAt);
@@ -207,13 +206,17 @@ async function runCrawlBatch(env) {
 }
 
 async function getStoredIndex(request, env, ctx) {
-  const result = await env.DB.prepare(
+  let result = await env.DB.prepare(
     "SELECT payload FROM wallpapers ORDER BY timestamp DESC, id ASC"
   ).all();
-  const wallpapers = (result.results || []).map(row => JSON.parse(row.payload));
+  let wallpapers = (result.results || []).map(row => JSON.parse(row.payload));
 
   if (wallpapers.length === 0) {
-    ctx.waitUntil(runCrawlBatch(env).catch(error => console.error("Initial Wallhaven crawl failed:", error)));
+    await runCrawlBatch(env);
+    result = await env.DB.prepare(
+      "SELECT payload FROM wallpapers ORDER BY timestamp DESC, id ASC"
+    ).all();
+    wallpapers = (result.results || []).map(row => JSON.parse(row.payload));
   }
 
   return json(wallpapers, 200, {
