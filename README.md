@@ -50,6 +50,27 @@ https://YOUR-WORKER.YOUR-SUBDOMAIN.workers.dev/index.json?q=mountains&sorting=vi
 
 WallWidgy loads the catalogue URL you provide. Its own browsing/search UI can only search the wallpapers returned in that catalogue snapshot, so changing the query in the source URL is how you load a different set.
 
+## Private nekos.best source
+
+The Worker also supports a **private, personal-use** nekos.best source. It does not cache or rehost nekos.best images: the catalogue response is marked `private, no-store`, and image requests are redirected to the original nekos.best asset URL. The source is protected by a secret token in its URL. Do not share that URL publicly.
+
+1. In Cloudflare, open this Worker → **Settings** → **Variables and Secrets**.
+2. Add a **Secret** named `NEKOS_PRIVATE_TOKEN`. Use a long, randomly generated URL-safe value (letters, numbers, `-`, and `_`).
+3. Save and deploy the Worker.
+4. Use this WallWidgy source URL, replacing the token with the exact value you saved:
+
+   `https://YOUR-WORKER.YOUR-SUBDOMAIN.workers.dev/nekos/YOUR_PRIVATE_TOKEN/index.json`
+
+The default category is `neko`. You can choose a category and request 1–20 results:
+
+```text
+https://YOUR-WORKER.YOUR-SUBDOMAIN.workers.dev/nekos/YOUR_PRIVATE_TOKEN/index.json?category=waifu&amount=20
+```
+
+Supported categories are the four image categories (`husbando`, `kitsune`, `neko`, `waifu`) and the GIF categories documented by nekos.best. Each catalogue request fetches a fresh result set. No catalogue or image caching is performed for this source.
+
+**Important:** the token is a password. Keep the source URL private and do not commit the token to GitHub. nekos.best prohibits public redistribution of API metadata and caching, downloading, rehosting, or bulk extraction of image/GIF assets. This private route is designed to avoid those actions; it is not a public catalogue or image mirror. See the [nekos.best Terms](https://docs.nekos.best/legal/tos) and [FAQ](https://docs.nekos.best/getting-started/faq).
+
 ## Notes
 
 - The API key is optional for this SFW-only catalogue. If configured, the Worker sends it to Wallhaven in the `X-API-Key` header.
