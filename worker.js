@@ -120,7 +120,7 @@ async function getDirectIndex(request, env, ctx) {
 
 
 
-const WALLHAVEN_BATCH_SIZE = 45;
+const WALLHAVEN_BATCH_SIZE = 10;
 const CATALOG_REFRESH_SECONDS = 86400;
 
 async function saveCatalogBatch(env, results, pageStart, crawlStartedAt) {
