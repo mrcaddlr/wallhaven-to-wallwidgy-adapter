@@ -172,7 +172,111 @@ async function getImage(id, kind, env, request) {
     : response;
 }
 
-export default {
+
+const NEKOS_API = "https://nekos.best/api/v2";
+const NEKOS_CATEGORIES = new Set([
+  "husbando", "kitsune", "neko", "waifu",
+  "angry", "baka", "bite", "bleh", "blowkiss", "blush", "bonk", "bored",
+  "carry", "clap", "confused", "cry", "cuddle", "dance", "facepalm", "feed",
+  "handhold", "handshake", "happy", "highfive", "hug", "kabedon", "kick",
+  "kiss", "lappillow", "laugh", "lurk", "nod", "nom", "nope", "nya", "pat",
+  "peck", "poke", "pout", "punch", "run", "salute", "shake", "shoot",
+  "shocked", "shrug", "sip", "slap", "sleep", "smile", "smug", "spin",
+  "stare", "tableflip", "teehee", "think", "thumbsup", "tickle", "wag",
+  "wave", "wink", "yawn", "yeet"
+]);
+
+function encodeAssetUrl(value) {
+  return btoa(value).replace(/\\+/g, "-").replace(/\\//g, "_").replace(/=+$/g, "");
+}
+
+function decodeAssetUrl(value) {
+  try {
+    const padded = value.replace(/-/g, "+").replace(/_/g, "/");
+    const url = new URL(atob(padded + "=".repeat((4 - padded.length % 4) % 4)));
+    if (url.origin !== "https://nekos.best") return null;
+    if (!/^\\/api\\/v2\\/[a-z]+\\/[0-9a-f-]+\\.(png|gif)$/i.test(url.pathname)) return null;
+    return url.toString();
+  } catch {
+    return null;
+  }
+}
+
+function nekosTokenFromPath(pathname) {
+  return pathname.match(/^\\/nekos\\/([A-Za-z0-9_-]{24,})\\//)?.[1] || null;
+}
+
+async function getNekosIndex(request, env, token) {
+  if (!env.NEKOS_PRIVATE_TOKEN || token !== env.NEKOS_PRIVATE_TOKEN) {
+    return json({ error: "Nekos.best private source is not configured or the URL token is invalid." }, 403, corsHeaders());
+  }
+
+  const url = new URL(request.url);
+  const category = (url.searchParams.get("category") || "neko").toLowerCase();
+  if (!NEKOS_CATEGORIES.has(category)) {
+    return json({ error: "Unknown nekos.best category." }, 400, corsHeaders());
+  }
+
+  const amount = Math.min(20, Math.max(1, Number.parseInt(url.searchParams.get("amount") || "20", 10) || 20));
+  const upstream = await fetch(NEKOS_API + "/" + category + "?amount=" + amount, {
+    headers: {
+      accept: "application/json",
+      "user-agent": "WallWidgyNekosAdapter (https://github.com/mrcaddlr/wallhaven-to-wallwidgy-adapter)",
+    },
+  });
+  if (!upstream.ok) {
+    return json({ error: "nekos.best returned HTTP " + upstream.status + "." }, 502, corsHeaders());
+  }
+
+  const payload = await upstream.json();
+  const wallpapers = (payload.results || []).filter(item => item?.url && item?.dimensions).map((item, index) => {
+    const assetUrl = new URL(item.url);
+    const id = encodeAssetUrl(assetUrl.toString());
+    const width = Number(item.dimensions.width || 0);
+    const height = Number(item.dimensions.height || 0);
+    return {
+      file_name: category + "-" + (index + 1) + (assetUrl.pathname.endsWith(".gif") ? ".gif" : ".png"),
+      file_cache_name: id,
+      file_main_name: id,
+      width,
+      height,
+      resolution: width + "x" + height,
+      orientation: width === height ? "square" : width > height ? "landscape" : "portrait",
+      timestamp: Date.now(),
+      category: "general",
+      data: {
+        source: "nekos.best",
+        category,
+        artist: item.artist_name || "",
+        artist_url: item.artist_href || "",
+        anime: item.anime_name || "",
+        source_url: item.source_url || "",
+      },
+    };
+  });
+
+  return json(wallpapers, 200, {
+    ...corsHeaders(),
+    "cache-control": "private, no-store",
+  });
+}
+
+function redirectNekosAsset(request, assetId, env, token) {
+  if (!env.NEKOS_PRIVATE_TOKEN || token !== env.NEKOS_PRIVATE_TOKEN) {
+    return json({ error: "Invalid private source token." }, 403, corsHeaders());
+  }
+  const target = decodeAssetUrl(assetId);
+  if (!target) return json({ error: "Invalid nekos.best asset reference." }, 400, corsHeaders());
+  return new Response(null, {
+    status: 302,
+    headers: {
+      location: target,
+      "cache-control": "private, no-store",
+      ...corsHeaders(),
+    },
+  });
+}
+\nexport default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
 
@@ -184,6 +288,17 @@ export default {
     }
 
     try {
+      const nekosToken = nekosTokenFromPath(url.pathname);
+      if (nekosToken) {
+        if (url.pathname === "/nekos/" + nekosToken + "/index.json") {
+          return await getNekosIndex(request, env, nekosToken);
+        }
+        const nekosAsset = url.pathname.match(/^\\/nekos\\/[A-Za-z0-9_-]{24,}\\/(cache|main)\\/([A-Za-z0-9_-]+)\\/?$/);
+        if (nekosAsset) {
+          return redirectNekosAsset(request, nekosAsset[2], env, nekosToken);
+        }
+      }
+
       if (url.pathname === "/index.json") {
         return await getIndex(request, env, ctx);
       }
