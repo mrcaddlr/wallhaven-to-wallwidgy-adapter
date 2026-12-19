@@ -31,24 +31,26 @@ wrangler secret put WALLHAVEN_API_KEY
 
 Run the secret command when you have your API key. Wrangler prompts for the value securely. Do not commit the key to GitHub or paste it into chat.
 
-## Catalogue options
+## Wallhaven catalogue
 
-The default index returns up to 120 recent wallpapers (5 Wallhaven pages, 24 results per page). You can change the catalogue with URL parameters:
+The default `/index.json` endpoint serves the persistent D1 catalogue. A scheduled crawl fetches 45 Wallhaven pages per run (1,080 wallpapers), then continues from the next page on the next scheduled run. It reads Wallhaven's reported `meta.last_page` and continues until the API reports the end. There is no hard-coded total-page ceiling in the crawler.
 
-| Parameter | Example | Notes |
-| --- | --- | --- |
-| `q` | `q=mountains` | Wallhaven search text |
-| `pages` | `pages=3` | 1–5 pages, 24 results per page |
-| `sorting` | `sorting=views` | `date_added`, `relevance`, `views`, `favorites`, or `toplist` |
-| `order` | `order=asc` | `asc` or `desc` |
+The catalogue is refreshed every 24 hours. Existing entries remain available while a refresh is in progress. Only SFW results are stored (`purity=100`, all three categories).
 
-Example:
+### D1 setup and deployment
 
-```text
-https://YOUR-WORKER.YOUR-SUBDOMAIN.workers.dev/index.json?q=mountains&sorting=views&pages=5
+The Worker requires a D1 database named `wallhaven-catalog`, bound as `DB`. The configured database ID is in `wrangler.toml`.
+
+Apply the schema once:
+
+```sh
+wrangler d1 migrations apply wallhaven-catalog --remote
+wrangler deploy
 ```
 
-WallWidgy loads the catalogue URL you provide. Its own browsing/search UI can only search the wallpapers returned in that catalogue snapshot, so changing the query in the source URL is how you load a different set.
+The Worker uses a one-minute Cron Trigger to continue crawling in batches. The first request to an empty catalogue also starts an initial batch in the background.
+
+For ad-hoc searches, `q`, `pages`, `sorting`, and `order` still use the direct API path. That path is limited to 50 pages per request to stay within the Worker subrequest budget.
 
 ## Private nekos.best source
 
