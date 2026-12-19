@@ -43,7 +43,10 @@ async function apiFetch(path, params, env) {
   const response = await fetch(url, { headers });
   if (!response.ok) {
     const detail = await response.text();
-    throw new Error("Wallhaven API returned " + response.status + ": " + detail.slice(0, 300));
+    const error = new Error("Wallhaven API returned " + response.status + ": " + detail.slice(0, 300));
+    error.status = response.status;
+    error.retryAfter = response.headers.get("retry-after");
+    throw error;
   }
   return response.json();
 }
@@ -152,56 +155,57 @@ async function runCrawlBatch(env) {
     state = await env.DB.prepare("SELECT * FROM crawl_state WHERE id = 'default'").first();
   }
 
-  if (Number(state.next_run_at || 0) > now) return;
   if (state.status === "complete" && Number(state.next_run_at || 0) <= now) {
-    const startedAt = new Date().toISOString();
     await env.DB.prepare(
-      "UPDATE crawl_state SET next_page=1, status='running', crawl_started_at=?, next_run_at=0 WHERE id='default'"
-    ).bind(startedAt).run();
-    state = await env.DB.prepare("SELECT * FROM crawl_state WHERE id='default'").first();
+      "UPDATE crawl_state SET next_page=1, last_page=NULL, status='running', crawl_started_at=?, next_run_at=0 WHERE id='default' AND status='complete' AND next_run_at<=?"
+    ).bind(new Date().toISOString(), now).run();
   }
 
-  const startPage = Math.max(1, Number(state.next_page || 1));
-  const sorting = "date_added";
-  const order = "desc";
-  let lastPage = Number(state.last_page || 0);
-  const results = [];
+  // Atomic claim also paces requests and prevents overlapping cron/user-triggered crawls.
+  const claim = await env.DB.prepare(
+    "UPDATE crawl_state SET next_run_at=? WHERE id='default' AND status!='complete' AND next_run_at<=?"
+  ).bind(now + 120, now).run();
+  if (!claim.meta || Number(claim.meta.changes || 0) === 0) return;
 
-  if (startPage === 1) {
-    const first = await apiFetch("search", {
-      categories: "111", purity: "100", sorting, order, page: 1
-    }, env);
-    results.push(first);
-    lastPage = Math.max(1, Number(first.meta?.last_page || 1));
-  }
-
-  const batchStart = startPage === 1 ? 2 : startPage;
-  const batchEnd = Math.min(lastPage, startPage + WALLHAVEN_BATCH_SIZE - 1);
-  if (batchStart <= batchEnd) {
-    const pages = await Promise.all(
-      Array.from({ length: batchEnd - batchStart + 1 }, (_, index) =>
-        apiFetch("search", {
-          categories: "111", purity: "100", sorting, order, page: batchStart + index
-        }, env)
-      )
-    );
-    results.push(...pages);
-  }
-
+  state = await env.DB.prepare("SELECT * FROM crawl_state WHERE id = 'default'").first();
+  const page = Math.max(1, Number(state.next_page || 1));
   const crawlStartedAt = state.crawl_started_at || new Date().toISOString();
-  // Store each result page with its actual page number.
-  const firstPageNumber = startPage === 1 ? 1 : batchStart;
-  await saveCatalogBatch(env, results, firstPageNumber, crawlStartedAt);
 
-  if (batchEnd >= lastPage) {
-    await env.DB.prepare("DELETE FROM wallpapers WHERE updated_at < ?").bind(crawlStartedAt).run();
-    await env.DB.prepare(
-      "UPDATE crawl_state SET next_page=1, last_page=?, status='complete', next_run_at=?, crawl_started_at=NULL, updated_at=? WHERE id='default'"
-    ).bind(lastPage, now + CATALOG_REFRESH_SECONDS, new Date().toISOString()).run();
-  } else {
-    await env.DB.prepare(
-      "UPDATE crawl_state SET next_page=?, last_page=?, status='running', crawl_started_at=?, updated_at=? WHERE id='default'"
-    ).bind(batchEnd + 1, lastPage, crawlStartedAt, new Date().toISOString()).run();
+  try {
+    // One page per run: avoid burst traffic against Wallhaven's API.
+    const result = await apiFetch("search", {
+      categories: "111",
+      purity: "100",
+      sorting: "date_added",
+      order: "desc",
+      page,
+    }, env);
+
+    const lastPage = page === 1
+      ? Math.max(1, Number(result.meta?.last_page || 1))
+      : Math.max(page, Number(state.last_page || page));
+
+    await saveCatalogBatch(env, [result], page, crawlStartedAt);
+
+    if (page >= lastPage) {
+      await env.DB.prepare("DELETE FROM wallpapers WHERE updated_at < ?").bind(crawlStartedAt).run();
+      await env.DB.prepare(
+        "UPDATE crawl_state SET next_page=1, last_page=?, status='complete', next_run_at=?, crawl_started_at=NULL, updated_at=? WHERE id='default'"
+      ).bind(lastPage, now + CATALOG_REFRESH_SECONDS, new Date().toISOString()).run();
+    } else {
+      await env.DB.prepare(
+        "UPDATE crawl_state SET next_page=?, last_page=?, status='running', crawl_started_at=?, next_run_at=?, updated_at=? WHERE id='default'"
+      ).bind(page + 1, lastPage, crawlStartedAt, now + 120, new Date().toISOString()).run();
+    }
+  } catch (error) {
+    if (error.status === 429) {
+      const retry = Number.parseInt(error.retryAfter || "", 10);
+      const cooldown = Number.isFinite(retry) && retry > 0 ? retry : 300;
+      await env.DB.prepare(
+        "UPDATE crawl_state SET next_run_at=?, updated_at=? WHERE id='default'"
+      ).bind(now + Math.min(Math.max(cooldown, 120), 3600), new Date().toISOString()).run();
+    }
+    throw error;
   }
 }
 
