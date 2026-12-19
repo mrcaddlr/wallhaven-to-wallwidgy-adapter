@@ -2,3 +2,12 @@ name = "wallhaven-to-wallwidgy-adapter"
 main = "worker.js"
 compatibility_date = "2026-12-19"
 workers_dev = true
+
+[triggers]
+crons = ["* * * * *"]
+
+[[d1_databases]]
+binding = "DB"
+database_name = "wallhaven-catalog"
+database_id = "f83ffbef-2bc5-4d6d-aaab-2ee80bf4b74c"
+migrations_dir = "migrations"
