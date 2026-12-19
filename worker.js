@@ -73,14 +73,14 @@ function toWallpaper(item) {
   };
 }
 
-async function getIndex(request, env, ctx) {
+async function getDirectIndex(request, env, ctx) {
   const url = new URL(request.url);
   const q = (url.searchParams.get("q") || "").trim().slice(0, 200);
   const sortingOptions = new Set(["date_added", "relevance", "views", "favorites", "toplist"]);
   const requestedSort = url.searchParams.get("sorting") || "date_added";
   const sorting = sortingOptions.has(requestedSort) ? requestedSort : "date_added";
   const order = url.searchParams.get("order") === "asc" ? "asc" : "desc";
-  const pages = Math.min(50, Math.max(1, Number.parseInt(url.searchParams.get("pages") || "50", 10) || 50));
+  const pages = Math.min(50, Math.max(1, Number.parseInt(url.searchParams.get("pages") || "5", 10) || 5));
 
   const cache = caches.default;
   const cacheKey = new Request(url.toString(), { method: "GET" });
@@ -116,6 +116,118 @@ async function getIndex(request, env, ctx) {
   });
   ctx.waitUntil(cache.put(cacheKey, response.clone()));
   return response;
+}
+
+
+
+const WALLHAVEN_BATCH_SIZE = 45;
+const CATALOG_REFRESH_SECONDS = 86400;
+
+async function saveCatalogBatch(env, results, pageStart) {
+  const statements = [];
+  for (let i = 0; i < results.length; i++) {
+    const page = pageStart + i;
+    for (const item of results[i].data || []) {
+      if (!item?.id) continue;
+      const wallpaper = toWallpaper(item);
+      statements.push(env.DB.prepare(
+        "INSERT INTO wallpapers (id, payload, page, timestamp, updated_at) VALUES (?, ?, ?, ?, ?) " +
+        "ON CONFLICT(id) DO UPDATE SET payload=excluded.payload, page=excluded.page, timestamp=excluded.timestamp, updated_at=excluded.updated_at"
+      ).bind(item.id, JSON.stringify(wallpaper), page, wallpaper.timestamp, env.CRAWL_STARTED_AT || new Date().toISOString()));
+    }
+  }
+  for (let i = 0; i < statements.length; i += 100) {
+    await env.DB.batch(statements.slice(i, i + 100));
+  }
+}
+
+async function runCrawlBatch(env) {
+  const now = Math.floor(Date.now() / 1000);
+  let state = await env.DB.prepare("SELECT * FROM crawl_state WHERE id = 'default'").first();
+
+  if (!state) {
+    await env.DB.prepare(
+      "INSERT OR IGNORE INTO crawl_state (id, next_page, last_page, status, next_run_at, crawl_started_at) VALUES ('default', 1, NULL, 'running', 0, ?)"
+    ).bind(new Date().toISOString()).run();
+    state = await env.DB.prepare("SELECT * FROM crawl_state WHERE id = 'default'").first();
+  }
+
+  if (Number(state.next_run_at || 0) > now) return;
+  if (state.status === "complete" && Number(state.next_run_at || 0) <= now) {
+    const startedAt = new Date().toISOString();
+    await env.DB.prepare(
+      "UPDATE crawl_state SET next_page=1, status='running', crawl_started_at=?, next_run_at=0 WHERE id='default'"
+    ).bind(startedAt).run();
+    state = await env.DB.prepare("SELECT * FROM crawl_state WHERE id='default'").first();
+  }
+
+  const startPage = Math.max(1, Number(state.next_page || 1));
+  const sorting = "date_added";
+  const order = "desc";
+  let lastPage = Number(state.last_page || 0);
+  const results = [];
+
+  if (startPage === 1) {
+    const first = await apiFetch("search", {
+      categories: "111", purity: "100", sorting, order, page: 1
+    }, env);
+    results.push(first);
+    lastPage = Math.max(1, Number(first.meta?.last_page || 1));
+  }
+
+  const batchStart = startPage === 1 ? 2 : startPage;
+  const batchEnd = Math.min(lastPage, startPage + WALLHAVEN_BATCH_SIZE - 1);
+  if (batchStart <= batchEnd) {
+    const pages = await Promise.all(
+      Array.from({ length: batchEnd - batchStart + 1 }, (_, index) =>
+        apiFetch("search", {
+          categories: "111", purity: "100", sorting, order, page: batchStart + index
+        }, env)
+      )
+    );
+    results.push(...pages);
+  }
+
+  const crawlStartedAt = state.crawl_started_at || new Date().toISOString();
+  const originalFetch = globalThis.fetch;
+  // Store each result page with its actual page number.
+  const firstPageNumber = startPage === 1 ? 1 : batchStart;
+  await saveCatalogBatch(env, results, firstPageNumber);
+
+  if (batchEnd >= lastPage) {
+    await env.DB.prepare("DELETE FROM wallpapers WHERE updated_at < ?").bind(crawlStartedAt).run();
+    await env.DB.prepare(
+      "UPDATE crawl_state SET next_page=1, last_page=?, status='complete', next_run_at=?, crawl_started_at=NULL, updated_at=? WHERE id='default'"
+    ).bind(lastPage, now + CATALOG_REFRESH_SECONDS, new Date().toISOString()).run();
+  } else {
+    await env.DB.prepare(
+      "UPDATE crawl_state SET next_page=?, last_page=?, status='running', crawl_started_at=?, updated_at=? WHERE id='default'"
+    ).bind(batchEnd + 1, lastPage, crawlStartedAt, new Date().toISOString()).run();
+  }
+}
+
+async function getStoredIndex(request, env, ctx) {
+  const result = await env.DB.prepare(
+    "SELECT payload FROM wallpapers ORDER BY timestamp DESC, id ASC"
+  ).all();
+  const wallpapers = (result.results || []).map(row => JSON.parse(row.payload));
+
+  if (wallpapers.length === 0) {
+    ctx.waitUntil(runCrawlBatch(env).catch(error => console.error("Initial Wallhaven crawl failed:", error)));
+  }
+
+  return json(wallpapers, 200, {
+    ...corsHeaders(),
+    "cache-control": "no-store",
+  });
+}
+
+async function getIndex(request, env, ctx) {
+  const url = new URL(request.url);
+  const hasCustomSearch = ["q", "pages", "sorting", "order"].some(key => url.searchParams.has(key));
+  return hasCustomSearch
+    ? getDirectIndex(request, env, ctx)
+    : getStoredIndex(request, env, ctx);
 }
 
 async function getWallpaperDetails(id, env) {
