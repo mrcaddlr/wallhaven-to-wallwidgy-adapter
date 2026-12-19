@@ -80,7 +80,7 @@ async function getIndex(request, env, ctx) {
   const requestedSort = url.searchParams.get("sorting") || "date_added";
   const sorting = sortingOptions.has(requestedSort) ? requestedSort : "date_added";
   const order = url.searchParams.get("order") === "asc" ? "asc" : "desc";
-  const pages = Math.min(5, Math.max(1, Number.parseInt(url.searchParams.get("pages") || "5", 10) || 5));
+  const pages = Math.min(50, Math.max(1, Number.parseInt(url.searchParams.get("pages") || "50", 10) || 50));
 
   const cache = caches.default;
   const cacheKey = new Request(url.toString(), { method: "GET" });
