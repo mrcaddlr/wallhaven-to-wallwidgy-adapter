@@ -276,7 +276,8 @@ function redirectNekosAsset(request, assetId, env, token) {
     },
   });
 }
-\nexport default {
+
+export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
 
