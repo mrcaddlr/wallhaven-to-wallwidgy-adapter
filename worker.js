@@ -63,7 +63,7 @@ function toWallpaper(item) {
     height,
     resolution: item.resolution || (width + "x" + height),
     orientation,
-    timestamp: Number.isFinite(created) ? created : Date.now(),
+    timestamp: item.created_at || new Date().toISOString(),
     category,
     data: {
       source: "Wallhaven",
@@ -242,7 +242,7 @@ async function getNekosIndex(request, env, token) {
       height,
       resolution: width + "x" + height,
       orientation: width === height ? "square" : width > height ? "landscape" : "portrait",
-      timestamp: Date.now(),
+      timestamp: new Date().toISOString(),
       category: "general",
       data: {
         source: "nekos.best",
