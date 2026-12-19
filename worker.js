@@ -123,7 +123,7 @@ async function getDirectIndex(request, env, ctx) {
 const WALLHAVEN_BATCH_SIZE = 45;
 const CATALOG_REFRESH_SECONDS = 86400;
 
-async function saveCatalogBatch(env, results, pageStart) {
+async function saveCatalogBatch(env, results, pageStart, crawlStartedAt) {
   const statements = [];
   for (let i = 0; i < results.length; i++) {
     const page = pageStart + i;
@@ -133,7 +133,7 @@ async function saveCatalogBatch(env, results, pageStart) {
       statements.push(env.DB.prepare(
         "INSERT INTO wallpapers (id, payload, page, timestamp, updated_at) VALUES (?, ?, ?, ?, ?) " +
         "ON CONFLICT(id) DO UPDATE SET payload=excluded.payload, page=excluded.page, timestamp=excluded.timestamp, updated_at=excluded.updated_at"
-      ).bind(item.id, JSON.stringify(wallpaper), page, wallpaper.timestamp, env.CRAWL_STARTED_AT || new Date().toISOString()));
+      ).bind(item.id, JSON.stringify(wallpaper), page, wallpaper.timestamp, crawlStartedAt));
     }
   }
   for (let i = 0; i < statements.length; i += 100) {
@@ -192,7 +192,7 @@ async function runCrawlBatch(env) {
   const originalFetch = globalThis.fetch;
   // Store each result page with its actual page number.
   const firstPageNumber = startPage === 1 ? 1 : batchStart;
-  await saveCatalogBatch(env, results, firstPageNumber);
+  await saveCatalogBatch(env, results, firstPageNumber, crawlStartedAt);
 
   if (batchEnd >= lastPage) {
     await env.DB.prepare("DELETE FROM wallpapers WHERE updated_at < ?").bind(crawlStartedAt).run();
