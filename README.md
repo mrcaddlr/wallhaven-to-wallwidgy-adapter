@@ -33,7 +33,7 @@ Run the secret command when you have your API key. Wrangler prompts for the valu
 
 ## Wallhaven catalogue
 
-The default `/index.json` endpoint serves the persistent D1 catalogue. A scheduled crawl fetches 45 Wallhaven pages per run (1,080 wallpapers), then continues from the next page on the next scheduled run. It reads Wallhaven's reported `meta.last_page` and continues until the API reports the end. There is no hard-coded total-page ceiling in the crawler.
+The default `/index.json` endpoint serves the persistent D1 catalogue. A scheduled crawl fetches 10 Wallhaven pages per run (up to 240 wallpapers), then continues from the next page on the next scheduled run. This keeps API request bursts modest while allowing the crawler to traverse every page Wallhaven reports. It reads Wallhaven's reported `meta.last_page` and continues until the API reports the end. There is no hard-coded total-page ceiling in the crawler.
 
 The catalogue is refreshed every 24 hours. Existing entries remain available while a refresh is in progress. Only SFW results are stored (`purity=100`, all three categories).
 
