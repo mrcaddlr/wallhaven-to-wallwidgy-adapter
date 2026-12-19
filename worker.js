@@ -187,7 +187,7 @@ const NEKOS_CATEGORIES = new Set([
 ]);
 
 function encodeAssetUrl(value) {
-  return btoa(value).replace(/\\+/g, "-").replace(/\\//g, "_").replace(/=+$/g, "");
+  return btoa(value).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
 }
 
 function decodeAssetUrl(value) {
@@ -195,7 +195,7 @@ function decodeAssetUrl(value) {
     const padded = value.replace(/-/g, "+").replace(/_/g, "/");
     const url = new URL(atob(padded + "=".repeat((4 - padded.length % 4) % 4)));
     if (url.origin !== "https://nekos.best") return null;
-    if (!/^\\/api\\/v2\\/[a-z]+\\/[0-9a-f-]+\\.(png|gif)$/i.test(url.pathname)) return null;
+    if (!/^\/api\/v2\/[a-z]+\/[0-9a-f-]+\.(png|gif)$/i.test(url.pathname)) return null;
     return url.toString();
   } catch {
     return null;
@@ -203,7 +203,7 @@ function decodeAssetUrl(value) {
 }
 
 function nekosTokenFromPath(pathname) {
-  return pathname.match(/^\\/nekos\\/([A-Za-z0-9_-]{24,})\\//)?.[1] || null;
+  return pathname.match(/^\/nekos\/([A-Za-z0-9_-]{24,})\//)?.[1] || null;
 }
 
 async function getNekosIndex(request, env, token) {
@@ -293,7 +293,7 @@ function redirectNekosAsset(request, assetId, env, token) {
         if (url.pathname === "/nekos/" + nekosToken + "/index.json") {
           return await getNekosIndex(request, env, nekosToken);
         }
-        const nekosAsset = url.pathname.match(/^\\/nekos\\/[A-Za-z0-9_-]{24,}\\/(cache|main)\\/([A-Za-z0-9_-]+)\\/?$/);
+        const nekosAsset = url.pathname.match(/^\/nekos\/[A-Za-z0-9_-]{24,}\/(cache|main)\/([A-Za-z0-9_-]+)\/?$/);
         if (nekosAsset) {
           return redirectNekosAsset(request, nekosAsset[2], env, nekosToken);
         }
